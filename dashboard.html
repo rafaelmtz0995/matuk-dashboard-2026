@@ -3017,26 +3017,6 @@ function fRenderLineSaldoSimple(){// v7-robust
     c.addEventListener('mouseleave', function(){ if(tt) tt.style.display='none'; });
   });
 }
-  // Individual circle events (for precise hover)
-  svg.querySelectorAll('circle.fhit').forEach(function(c){
-    var idx = parseInt(c.getAttribute('data-i'));
-    var h = data[idx];
-    c.addEventListener('mouseenter', function(e){ showTip(e,h); });
-    c.addEventListener('mousemove',  function(e){ if(tt&&tt.style.display==='block'){tt.style.left=(e.clientX+14)+'px';tt.style.top=(e.clientY-10)+'px';} });
-    c.addEventListener('mouseleave', function(){ if(tt) tt.style.display='none'; });
-  });
-  // Fallback: mousemove on SVG catches events on path/polyline areas
-  svg.addEventListener('mousemove', function(e){
-    var rect = svg.getBoundingClientRect();
-    var scaleX = W / rect.width;
-    var mx = (e.clientX - rect.left) * scaleX;
-    var best = null, bestD = 30;
-    hitCXs.forEach(function(cx,i){ var d=Math.abs(cx-mx); if(d<bestD){bestD=d;best=i;} });
-    if(best!==null){ showTip(e, data[best]); }
-    else if(tt){ tt.style.display='none'; }
-  });
-  svg.addEventListener('mouseleave', function(){ if(tt) tt.style.display='none'; });
-}
 
 var SALDO_DIA = {"fecha": "30-nov-2026", "fecha_generacion": "1-dic-2026", "total": 71556903.28, "banks": {"BBVA Pesos": {"mxn": 2285397.39}, "BBVA USD": {"mxn": 12644991.89, "usd": 567904.96}, "BMX USD": {"mxn": 54964063.93, "usd": 2468515.98}, "BMX QRO MN": {"mxn": 1594836.68}, "Banamex MN": {"mxn": 67613.39}}};
 var FBANCOS_OCT_CLOSE = {"mes": "OCT", "banks": {"BBVA Pesos": {"mxn": 313912.54}, "BBVA USD": {"mxn": 14526471.89, "usd": 772076.87}, "BMX USD": {"mxn": 56064398.99, "usd": 2979803.08}, "BMX QRO MN": {"mxn": 1606449.67}, "Banamex MN": {"mxn": 67613.39}, "INVERSION": {"mxn": 20463794.75, "usd": 1087643.49}, "SALDO RH": {"mxn": 11155472.0, "usd": 592909.41}}, "total_mxn": 104198113.23, "total_usd": 5538093.06};
