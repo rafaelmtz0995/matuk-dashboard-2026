@@ -60,17 +60,32 @@ def extraer_ingresos():
     # Seccion 2 (egresos con TRASPASO/EST FI): header fila 165 (idx 164) — C=ENERO, D=FEB...
     # Leer ambas con su propio col_map para asignar correctamente cada mes
 
-    def make_col_map(header_row):
+    def make_col_map(header_row, max_col=None):
+        """Construye col_map solo desde columnas 0..max_col para evitar
+        confundir la seccion de TC (cols 16+) con el area de datos del pivot."""
         cm = {}
         for j,h in enumerate(header_row):
+            if max_col is not None and j >= max_col:
+                break
             if isinstance(h,str):
-                k = h.strip().upper()
+                k = h.strip().upper().rstrip()
                 if k in MES_LARGO and MES_LARGO[k] not in cm:
                     cm[MES_LARGO[k]] = j
         return cm
 
-    # Encontrar indices de ambos headers
-    sec1_idx = 1   # fila 2: ingresos (COB, MAGNIT, etc.)
+    # Detectar dinámicamente la fila de encabezado de ingresos:
+    # Es la fila donde los meses aparecen en las primeras 14 columnas
+    # (evita confundir con la seccion de TC que esta en cols 16+)
+    sec1_idx = 1   # fallback original
+    for _i, _row in enumerate(rows[:15]):
+        _meses_early = sum(1 for _j, _v in enumerate(_row)
+                          if _j < 14 and isinstance(_v, str)
+                          and _v.strip().upper().rstrip() in MES_LARGO)
+        if _meses_early >= 5:
+            sec1_idx = _i
+            break
+    print(f"    extraer_ingresos: header pivot en fila {sec1_idx}")
+
     sec2_idx = None
     for i, row in enumerate(rows):
         vals = [str(v).strip().upper() for v in row if v]
@@ -78,7 +93,7 @@ def extraer_ingresos():
             if row[0] and 'HORAS' in str(row[0]).upper():
                 sec2_idx = i
 
-    col_map1 = make_col_map(rows[sec1_idx])
+    col_map1 = make_col_map(rows[sec1_idx], max_col=14)
     col_map2 = make_col_map(rows[sec2_idx]) if sec2_idx else {}
 
     # No leer nada de la seccion 2 — TRASPASO y VENTA ACTIVO FIJO ya estan en seccion 1 (ingresos)
@@ -202,7 +217,9 @@ def extraer_fdata():
         'ing_mx','ing_dls','egr_mx','egr_dls',
         'saldo_mx','saldo_dls','horas_mx','horas_dls',
         'viat_mx','viat_dls','nom_mx','nom_dls',
-        'imp_mx','imp_dls','amex_mx','amex_dls','cf_mx','cf_dls'
+        'imp_mx','imp_dls','amex_mx','amex_dls','cf_mx','cf_dls',
+        'reembolso_mx','reembolso_dls',
+        'inv_saldo_mx','inv_saldo_dls','rh_saldo_mx','rh_saldo_dls'
     ]} for m in MESES}
 
     TARGETS = {
@@ -214,6 +231,9 @@ def extraer_fdata():
         'IMPUESTOS': 'imp',  'IMPUESTOS '  : 'imp',
         'AMEX': 'amex',
         'COSTOS FIJOS': 'cf', 'COSTOS FIJOS ': 'cf',
+        'REEMBOLSOS RECURSOS': 'reembolso', 'REEMBOLSOS RECURSOS ': 'reembolso',
+        'INVERSION': 'inv_saldo', 'INVERSION ': 'inv_saldo',
+        'SALDO RH ': 'rh_saldo', 'SALDO RH': 'rh_saldo',
     }
     found = set()
     amex_skip_first = True  # El primer AMEX (row~97) está dentro de COSTOS OPERATIVOS; usar el segundo (row~146)
@@ -228,6 +248,14 @@ def extraer_fdata():
             for m in MESES:
                 fdata[m][key+'_dls'] = get(row, m, 'dls')
                 fdata[m][key+'_mx']  = get(row, m, 'mx')
+    # Obs4: include INVERSIÓN + SALDO RH in saldo_mx (gráfica Evolución Saldos)
+    for m in MESES:
+        fdata[m]['saldo_mx'] = (fdata[m]['saldo_mx']
+            + fdata[m].get('inv_saldo_mx', 0)
+            + fdata[m].get('rh_saldo_mx', 0))
+        fdata[m]['saldo_dls'] = (fdata[m]['saldo_dls']
+            + fdata[m].get('inv_saldo_dls', 0)
+            + fdata[m].get('rh_saldo_dls', 0))
     wb.close()
 
     print(f"    ENE ing_mx={fdata['ENE']['ing_mx']:,.0f}  ing_dls={fdata['ENE']['ing_dls']:,.0f}")
@@ -926,7 +954,7 @@ def extraer_saldo_bancos():
         _FL_MES_COLS = [('ENE',1,2),('FEB',4,5),('MAR',7,8),('ABR',10,11),
                         ('MAY',13,14),('JUN',16,17),('JUL',19,20),('AGO',22,23),
                         ('SEP',25,26),('OCT',28,29),('NOV',31,32),('DIC',34,35)]
-        _EXTRA = [('INVERSION', 174, True), ('SALDO RH', 176, True)]
+        _EXTRA = [('INVERSION', 175, True), ('SALDO RH', 177, True)]
         for lbl_ex, row_idx, is_usd in _EXTRA:
             if row_idx < len(flujo_rows):
                 r_ex = flujo_rows[row_idx]
@@ -1625,6 +1653,29 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
     else:
         fixes_fail.append("egrCats (bloque no encontrado)")
 
+    # FIX CATS: const cats — remove cf, rename AMEX->AMEX L&L, add reembolso
+    _CATS_CF = "    {k:'cf',           label:'Costos fijos',       color:'#06B6D4', src:'fdata', nota:'Costos fijos de estructura: rentas, servicios recurrentes y otros cargos mensuales'},\n"
+    _CATS_AMEX_OLD = "{k:'amex',         label:'AMEX',               color:'#7C3AED', src:'fdata', nota:'Gastos con tarjeta American Express'}"
+    _CATS_AMEX_NEW = "{k:'amex',         label:'AMEX L&L',           color:'#7C3AED', src:'fdata', nota:'Gastos con tarjeta American Express'}"
+    _CATS_VIAT_OLD = "    {k:'viat',         label:'Vi\u00e1ticos proyecto',  color:'#0369A1', src:'fdata', nota:'Vi\u00e1ticos del equipo t\u00e9cnico en campo'},\n    {k:'costos_otros',"
+    _CATS_VIAT_NEW = "    {k:'viat',         label:'Vi\u00e1ticos proyecto',  color:'#0369A1', src:'fdata', nota:'Vi\u00e1ticos del equipo t\u00e9cnico en campo'},\n    {k:'reembolso',    label:'Reembolso',          color:'#059669', src:'fdata', nota:'Reembolso de recursos al cliente'},\n    {k:'costos_otros',"
+    _cats_changed = False
+    if _CATS_CF in html:
+        html = html.replace(_CATS_CF, '', 1)
+        _cats_changed = True
+    if _CATS_AMEX_OLD in html:
+        html = html.replace(_CATS_AMEX_OLD, _CATS_AMEX_NEW, 1)
+        _cats_changed = True
+    if _CATS_VIAT_OLD in html:
+        html = html.replace(_CATS_VIAT_OLD, _CATS_VIAT_NEW, 1)
+        _cats_changed = True
+    if _cats_changed:
+        fixes_ok.append('CATS: cf removido, AMEX L&L, reembolso agregado')
+    elif "{k:'reembolso'" in html and "k:'cf'" not in html:
+        fixes_ok.append('CATS: ya OK')
+    else:
+        fixes_fail.append('CATS: algunos patrones no encontrados')
+
     # FIX FCLIENTES_MES DUPLICADO: eliminar la segunda declaracion (formato con comillas simples, solo hasta AGO)
     # La segunda sobrescribe la primera (que tiene SEP) causando TOP 8 CLIENTES vacio en SEP
     _fcli_positions = [m.start() for m in _re.finditer(r'var FCLIENTES_MES\s*=\s*\{', html)]
@@ -2048,11 +2099,21 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
       +'</div>';
   });
   elBanks.innerHTML = cards.join('');"""
-    if 'fmtMXN=function' in html and 'fmtUSD=function' in html and 'var mainVal=' in html:
-        fixes_ok.append('CARDS-RENDER (ya OK - USD principal)')
+    _CARDS_USDLINE = "    var usdLine=(b.isUSD&&usd!==null)?'<div style=\"font-size:.5rem;color:#93C5FD;margin-top:2px;font-weight:600\">'+fmtUSD(usd)+'</div>':'<div style=\"font-size:.5rem;color:#64748B;margin-top:1px\">MXN</div>';"
+    _CARDS_MAINLINE = "    var mainLine=(b.isUSD&&usd!==null)?'<div style=\"font-size:.72rem;font-weight:800;color:#fff;white-space:nowrap\">'+fmtUSD(usd)+'</div>'+'<div style=\"font-size:.5rem;color:#93C5FD;margin-top:2px;font-weight:600\">'+fmtMXN(mxn)+' MXN</div>':'<div style=\"font-size:.72rem;font-weight:800;color:#fff;white-space:nowrap\">'+fmtMXN(mxn)+' MXN</div>'+'<div style=\"font-size:.5rem;color:#64748B;margin-top:1px\">MXN</div>';"
+    _CARDS_OLD_MAINVAL = "      +'<div style=\"font-size:.72rem;font-weight:800;color:#fff;white-space:nowrap\">'+fmtMXN(mxn)+' MXN</div>'\n      +usdLine\n      +'</div>';"
+    _CARDS_NEW_MAINVAL = "      +mainLine\n      +'</div>';"
+    if 'var mainLine=' in html:
+        fixes_ok.append('CARDS-RENDER (ya OK - mainLine USD principal)')
+    elif _CARDS_USDLINE in html and _CARDS_OLD_MAINVAL in html:
+        html = html.replace(_CARDS_USDLINE, _CARDS_MAINLINE, 1)
+        html = html.replace(_CARDS_OLD_MAINVAL, _CARDS_NEW_MAINVAL, 1)
+        fixes_ok.append('CARDS-RENDER: USD big via mainLine')
+    elif 'var mainVal=' in html:
+        fixes_ok.append('CARDS-RENDER (OK - mainVal presente)')
     elif _CARDS_OLD in html:
         html = html.replace(_CARDS_OLD, _CARDS_NEW, 1)
-        fixes_ok.append('CARDS-RENDER actualizado (MXN principal + USD abajo)')
+        fixes_ok.append('CARDS-RENDER actualizado (legacy)')
     else:
         fixes_fail.append('CARDS-RENDER (patron no encontrado)')
 
@@ -2180,6 +2241,35 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
         fixes_ok.append('FSALDO-INVERSION-RH: inyectado populate fb-inversion y fb-rh')
     else:
         fixes_fail.append('FSALDO-INVERSION-RH (patron elBanks.innerHTML no encontrado)')
+
+    # FIX FSALDO-USD-SWAP: BBVA USD y BMX USD muestran USD como valor principal (Obs 3)
+    _FSUSD_OLD = (
+        "    el = document.getElementById('fb-bbvausd'); if(el) el.textContent = fmt(b['BBVA USD']);\n"
+        "    // BMX MXN puede llamarse 'BMX MXN' o 'BMX QRO MN'\n"
+        "    var bmxmn = b['BMX MXN'] || b['BMX QRO MN'] || b['BMX Pesos'] || 0;\n"
+        "    el = document.getElementById('fb-bmxmn'); if(el) el.textContent = fmt(bmxmn);\n"
+        "    el = document.getElementById('fb-bmxusd'); if(el) el.textContent = fmt(b['BMX USD']);\n"
+        "    var fmtUSD2=function(entry){if(!entry||typeof entry!=='object')return '';var u=entry.usd||0;if(!u)return '';return u>=1e6?'USD '+(u/1e6).toFixed(2)+'M':u>=1e3?'USD '+(u/1e3).toFixed(0)+'K':'USD '+Math.round(u);};\n"
+        "    el=document.getElementById('fb-bbvausd-usd');if(el)el.textContent=fmtUSD2(b['BBVA USD']);\n"
+        "    el=document.getElementById('fb-bmxusd-usd');if(el)el.textContent=fmtUSD2(b['BMX USD']);"
+    )
+    _FSUSD_NEW = (
+        "    var fmtUSD2=function(entry){if(!entry||typeof entry!=='object')return '';var u=entry.usd||0;if(!u)return '';return u>=1e6?'USD '+(u/1e6).toFixed(2)+'M':u>=1e3?'USD '+(u/1e3).toFixed(0)+'K':'USD '+Math.round(u);};\n"
+        "    el = document.getElementById('fb-bbvausd'); if(el) el.textContent = fmtUSD2(b['BBVA USD']) || fmt(b['BBVA USD']);\n"
+        "    // BMX MXN puede llamarse 'BMX MXN' o 'BMX QRO MN'\n"
+        "    var bmxmn = b['BMX MXN'] || b['BMX QRO MN'] || b['BMX Pesos'] || 0;\n"
+        "    el = document.getElementById('fb-bmxmn'); if(el) el.textContent = fmt(bmxmn);\n"
+        "    el = document.getElementById('fb-bmxusd'); if(el) el.textContent = fmtUSD2(b['BMX USD']) || fmt(b['BMX USD']);\n"
+        "    el=document.getElementById('fb-bbvausd-usd');if(el)el.textContent=fmt(b['BBVA USD'])+' MXN';\n"
+        "    el=document.getElementById('fb-bmxusd-usd');if(el)el.textContent=fmt(b['BMX USD'])+' MXN';"
+    )
+    if "fmtUSD2(b['BBVA USD']) || fmt" in html:
+        fixes_ok.append('FSALDO-USD-SWAP: ya OK')
+    elif _FSUSD_OLD in html:
+        html = html.replace(_FSUSD_OLD, _FSUSD_NEW, 1)
+        fixes_ok.append('FSALDO-USD-SWAP: BBVA USD y BMX USD -> USD principal')
+    else:
+        fixes_fail.append('FSALDO-USD-SWAP: patron no encontrado')
 
     # FIX SALDO-REAL-PROY: Gráfica naranja con línea real histórica + proyección 3 meses
     # Reemplaza fRenderLineSaldo (azul simple) con versión naranja con proyección
@@ -2437,6 +2527,16 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
     _FLINE2_VISIBLE = '<svg class="fline" id="f-line-2" viewBox="0 0 420 150" style="width:100%;height:150px;display:block"></svg>'
     if _SIMPLE_OK in html:
         fixes_ok.append('FLINE-SIMPLE (ya OK v7-robust - grafica azul tooltip robusto)')
+        # FIX FLINE-SIMPLE-ORPHAN: limpiar codigo huerfano dejado por upgrade v5->v7
+        _orphan_marker = '\n  // Individual circle events (for precise hover)\n'
+        _orphan_end_marker = '\nvar SALDO_DIA = '
+        _orp_s = html.find(_orphan_marker)
+        _orp_e = html.find(_orphan_end_marker)
+        if _orp_s > 0 and _orp_e > _orp_s:
+            html = html[:_orp_s] + '\n' + html[_orp_e:]
+            fixes_ok.append('FLINE-SIMPLE-ORPHAN: codigo huerfano post-v7 eliminado')
+        else:
+            fixes_ok.append('FLINE-SIMPLE-ORPHAN: sin codigo huerfano (OK)')
     elif 'function fRenderLineSaldoSimple(){' in html:
         _old_fn_s = html.find('\nfunction fRenderLineSaldoSimple(){')
         _old_fn_r = html.find("svg.addEventListener('mouseleave', svg._fLineLeave);", _old_fn_s)
@@ -2743,6 +2843,26 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
     else:
         fixes_fail.append('mxn_hrs_c JS: patron no encontrado')
 
+    # FIX COSTOS-OTROS-FISCAL: buildCostosTable — NOV26→NOV, NOV(2025)→null (hardcoded, sin depender de FISCAL_ALIAS/FISCAL_SKIP JS)
+    _old_cotros = "    const otrosCostos = COSTOS_OTROS_USD[mes] || 0;\n    const viaticos = (d.perdiem_usd != null && d.perdiem_usd > 0) ? d.perdiem_usd : (d.usd_total - d.usd_hrs - otrosCostos);"
+    _new_cotros = "    const _fdKey = (mes==='NOV26') ? 'NOV' : (mes==='NOV' ? null : mes);\n    const otrosCostos = _fdKey ? (COSTOS_OTROS_USD[_fdKey] || 0) : 0;\n    const viaticos = (d.perdiem_usd != null && d.perdiem_usd > 0) ? d.perdiem_usd : (_fdKey && typeof FDATA!=='undefined' && FDATA[_fdKey] && FDATA[_fdKey].viat_dls ? FDATA[_fdKey].viat_dls : 0);"
+    _already_ok = "    const _fdKey = (mes==='NOV26') ? 'NOV' : (mes==='NOV' ? null : mes);"
+    if _already_ok in html:
+        fixes_ok.append('COSTOS-OTROS-FISCAL: ya OK (hardcoded NOV26→NOV, NOV→null)')
+    elif _old_cotros in html:
+        html = html.replace(_old_cotros, _new_cotros, 1)
+        fixes_ok.append('COSTOS-OTROS-FISCAL: aplicado (NOV26→NOV, NOV 2025→null)')
+    elif '_fdKey' in html and 'COSTOS_OTROS_USD[_fdKey]' in html:
+        # patron viejo con FISCAL_ALIAS — reemplazar por hardcoded
+        _old_v2 = "    const _fdKey = (typeof FISCAL_ALIAS!=='undefined'&&FISCAL_ALIAS[mes]) || ((typeof FISCAL_SKIP!=='undefined'&&FISCAL_SKIP.indexOf(mes)>=0) ? null : mes);\n    const otrosCostos = _fdKey ? (COSTOS_OTROS_USD[_fdKey] || 0) : 0;\n    const viaticos = (d.perdiem_usd != null && d.perdiem_usd > 0) ? d.perdiem_usd : (_fdKey && typeof FDATA!=='undefined' && FDATA[_fdKey] && FDATA[_fdKey].viat_dls ? FDATA[_fdKey].viat_dls : 0);"
+        if _old_v2 in html:
+            html = html.replace(_old_v2, _new_cotros, 1)
+            fixes_ok.append('COSTOS-OTROS-FISCAL: actualizado a hardcoded (NOV26→NOV, NOV 2025→null)')
+        else:
+            fixes_fail.append('COSTOS-OTROS-FISCAL: _fdKey presente pero patron exacto no encontrado')
+    else:
+        fixes_fail.append('COSTOS-OTROS-FISCAL: patron buildCostosTable no encontrado')
+
     # FIX CRES NOV26: _getCostosSubItems usa FISCAL_ALIAS para lookear CRES con clave correcta
     _old_cres2 = "  var cresMes2 = (typeof CRES!=='undefined' ? CRES[mes] : null) || [];"
     _new_cres2 = "  var _cresMesKey = (typeof FISCAL_ALIAS!=='undefined' && FISCAL_ALIAS[mes]) || mes;\n  var cresMes2 = (typeof CRES!=='undefined' ? CRES[_cresMesKey] : null) || [];"
@@ -2913,6 +3033,38 @@ def actualizar_pasivo_html(html, cierres, detalle, detalle_rec, vivo):
             html, count=1
         )
         print(f"    OK PASIVOS_REC actualizado — meses: {list(pasivos_rec_js.keys())}")
+        # FIX RRBTN-NOV26: reconstruir botones rrbtn-container con todos los meses de PASIVOS_REC
+        # (el template hardcodea solo JUL/AGO/SEP/OCT; al agregar NOV hay que insertar el boton)
+        _meses_rec = list(pasivos_rec_js.keys())  # e.g. ['jul-26','ago-26','sep-26','oct-26','nov-26']
+        _last_rec = _meses_rec[-1] if _meses_rec else 'oct-26'
+        _btn_style_inactive = "padding:5px 12px;border-radius:6px;border:1px solid #CBD5E1;background:#F1F5F9;color:#64748B;font-size:.75rem;cursor:pointer"
+        _btn_style_active   = "padding:5px 12px;border-radius:6px;background:var(--blue);color:#fff;border:1px solid var(--blue);font-size:.75rem;cursor:pointer"
+        _btn_parts = []
+        for m in _meses_rec:
+            _mid = m.replace('-', '')
+            _sty = _btn_style_active if m == _last_rec else _btn_style_inactive
+            _btn_parts.append(
+                '      <button onclick="showRecursoMes(\'' + m + '\',this)" id="rrbtn-' + _mid + '" style="' + _sty + '">' + m.upper() + '</button>'
+            )
+        _btns_html = '\n'.join(_btn_parts)
+        _old_container = re.search(r'<div[^>]*id="rrbtn-container"[^>]*>[\s\S]*?</div>', html)
+        if _old_container:
+            _new_container = f'<div style="display:flex;gap:8px;margin-bottom:8px" id="rrbtn-container">\n{_btns_html}\n    </div>'
+            html = html[:_old_container.start()] + _new_container + html[_old_container.end():]
+            # Actualizar el setTimeout que carga el default de recurso
+            html = re.sub(
+                r"var _rb=document\.getElementById\('rrbtn-[^']+'\); if\(_rb&&typeof showRecursoMes",
+                f"var _rb=document.getElementById('rrbtn-{_last_rec.replace('-','')}'); if(_rb&&typeof showRecursoMes",
+                html, count=1
+            )
+            html = re.sub(
+                r"showRecursoMes\('[a-z]+-\d+',_rb\); \},50\)",
+                f"showRecursoMes('{_last_rec}',_rb); }},50)",
+                html, count=1
+            )
+            print(f"    OK RRBTN-NOV26: botones recurso actualizados — {[m.upper() for m in _meses_rec]}, default={_last_rec}")
+        else:
+            print('    ⚠️  RRBTN-NOV26: rrbtn-container no encontrado en HTML')
     else:
         print('    ⚠️  PASIVOS_REC: sin datos de recursos en detalle_rec')
 
