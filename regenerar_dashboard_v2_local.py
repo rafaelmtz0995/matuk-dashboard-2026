@@ -110,6 +110,7 @@ def extraer_ingresos():
             break
         if not nombre or nombre in EXCLUIR_ING: continue
         for m,col in col_map1.items():
+            if m not in clientes_mes: continue  # ignora meses fuera de MESES (ej. DIC)
             if col < len(row):
                 val = sf(row[col])
                 if val > 0:
@@ -124,6 +125,7 @@ def extraer_ingresos():
                 break
             if nombre not in EGRESOS_INGRESOS: continue
             for m,col in col_map2.items():
+                if m not in clientes_mes: continue
                 if col < len(row):
                     val = sf(row[col])
                     if val > 0:
