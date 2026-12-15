@@ -2589,6 +2589,18 @@ if(typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.
     else:
         fixes_ok.append('CMONTH-YEAR (patron no encontrado en HTML)')
 
+    # FIX CMONTHS-NOV26: la lista JS CMONTHS debe incluir NOV26 (si no, "Todos" no lista NOV 26)
+    _cm_pat = r"var CMONTHS\s*=\s*\[[^\]]*\];"
+    _cm_new = "var CMONTHS = ['NOV','DIC','ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV26'];"
+    _cm_m = _reCY.search(_cm_pat, html)
+    if _cm_m and _cm_m.group(0) == _cm_new:
+        fixes_ok.append('CMONTHS-NOV26 (ya OK)')
+    elif _cm_m:
+        html = html[:_cm_m.start()] + _cm_new + html[_cm_m.end():]
+        fixes_ok.append('CMONTHS-NOV26: NOV26 agregado a CMONTHS')
+    else:
+        fixes_fail.append('CMONTHS-NOV26 (var CMONTHS no encontrado)')
+
     # FIX CMONTH-LABEL: Asegurar CMONTH_LABEL en HTML
     _cml_expected = "var CMONTH_LABEL = {" + "'NOV':'NOV','DIC':'DIC','NOV26':'NOV'}; // display label override"
     if 'CMONTH_LABEL' not in html:
