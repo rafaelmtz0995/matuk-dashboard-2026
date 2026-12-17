@@ -1375,7 +1375,7 @@ function buildCostosCharts(){
     _btn_todos = '<button onclick="cFilterMes(\'TODOS\')" data-m="TODOS" id="cbtn-todos" class="cfilter-btn active" style="padding:4px 12px;border-radius:20px;border:none;background:var(--blue);color:#fff;font-size:.72rem;cursor:pointer;font-weight:600">Todos</button>'
     _btns_meses = '\n      '.join(
         f'<button onclick="cFilterMes(\'{m}\')" data-m="{m}" class="cfilter-btn" style="{_btn_style}">{m}</button>'
-        for m in _MESES_FULL[:_idx_horas + 1] if m != 'NOV'  # NOV=nov-2025 excluido (FISCAL_SKIP)
+        for m in _MESES_FULL[:_idx_horas + 1] if m not in ('NOV','DIC')  # NOV/DIC = 2025 (fiscal); NOV26 se agrega con NOV26-BUTTON
     )
     _new_btn_block = (
         '<span style="font-size:.65rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6B7A99;margin-right:4px">FILTRAR POR MES:</span>\n'
