@@ -244,8 +244,8 @@ def extraer_fdata():
         if label == 'AMEX' and amex_skip_first:
             amex_skip_first = False  # skip first, next one will be read
             continue
-        if label in TARGETS and label not in found:
-            key = TARGETS[label]
+        if label in TARGETS and (label not in found or TARGETS[label] == 'saldo'):
+            key = TARGETS[label]  # 'saldo': gana la ultima fila (suma de bancos, tras el desglose)
             found.add(label)
             for m in MESES:
                 fdata[m][key+'_dls'] = get(row, m, 'dls')
@@ -956,8 +956,19 @@ def extraer_saldo_bancos():
         _FL_MES_COLS = [('ENE',1,2),('FEB',4,5),('MAR',7,8),('ABR',10,11),
                         ('MAY',13,14),('JUN',16,17),('JUL',19,20),('AGO',22,23),
                         ('SEP',25,26),('OCT',28,29),('NOV',31,32),('DIC',34,35)]
-        _EXTRA = [('INVERSION', 175, True), ('SALDO RH', 177, True)]
-        for lbl_ex, row_idx, is_usd in _EXTRA:
+        _EXTRA = [('INVERSION', True), ('SALDO RH', True)]
+        def _fila_por_etiqueta(_rows, _lbl):
+            # ultima fila cuya etiqueta (col A) coincide exactamente; evita indices fijos
+            _hit = None
+            for _i, _r in enumerate(_rows):
+                if _r and _r[0] is not None and str(_r[0]).strip().upper() == _lbl:
+                    _hit = _i
+            return _hit
+        for lbl_ex, is_usd in _EXTRA:
+            row_idx = _fila_por_etiqueta(flujo_rows, lbl_ex)
+            if row_idx is None:
+                print(f"  WARN: fila '{lbl_ex}' no encontrada en FLUJO detalle")
+                continue
             if row_idx < len(flujo_rows):
                 r_ex = flujo_rows[row_idx]
                 last_usd_ex, last_mxn_ex = None, None
