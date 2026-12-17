@@ -23,8 +23,8 @@ print(f"FLUJO : {FLUJO_FILE}")
 print(f"PAGOS : {PAGOS_FILE}")
 print(f"HTML  : {OUTPUT_HTML}")
 
-MESES = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV']
-MES_MAP = {1:'ENE',2:'FEB',3:'MAR',4:'ABR',5:'MAY',6:'JUN',7:'JUL',8:'AGO',9:'SEP',10:'OCT',11:'NOV'}
+MESES = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC']
+MES_MAP = {1:'ENE',2:'FEB',3:'MAR',4:'ABR',5:'MAY',6:'JUN',7:'JUL',8:'AGO',9:'SEP',10:'OCT',11:'NOV',12:'DIC'}
 CMONTHS = ['NOV','DIC','ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV26']
 
 MES_LARGO = {
@@ -252,6 +252,8 @@ def extraer_fdata():
                 fdata[m][key+'_mx']  = get(row, m, 'mx')
     # Obs4: include INVERSIÓN + SALDO RH in saldo_mx (gráfica Evolución Saldos)
     for m in MESES:
+        if not fdata[m]['saldo_mx']:
+            continue  # mes sin saldo final real (ej. mes en curso): no inventar saldo con inv+rh
         fdata[m]['saldo_mx'] = (fdata[m]['saldo_mx']
             + fdata[m].get('inv_saldo_mx', 0)
             + fdata[m].get('rh_saldo_mx', 0))
